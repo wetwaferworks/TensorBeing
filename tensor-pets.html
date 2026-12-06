@@ -400,16 +400,12 @@ var COLORS = [
   ['#4CC9F0','Signal sky'],['#7BD88F','Sprout green'],['#FFD93C','Crayon gold'],
   ['#D9BFFF','Pale lilac']
 ];
+// The pet runs on U8 packs only (JD, Dec 6, 2026): a U4 pack lets one pack dominate the
+// weights from the first load. Only U8 packs are offered for a seat.
 var PACKS = [
-  {id:'glimmer-u4', label:'Muse Glimmer 30B U4', gen:'7550de49b19468fc', family:'glimmer'},
-  {id:'glimmer-u6', label:'Muse Glimmer 30B U6', gen:'9756842783d5f7fb', family:'glimmer'},
-  {id:'glimmer-u8', label:'Muse Glimmer 30B U8', gen:'d425c0ea47f63b1e', family:'glimmer'},
-  {id:'nemo-u4', label:'Little Nemo (Nemotron Nano 9B v2) U4', gen:null, family:'nemo'},
-  {id:'nemo-u6', label:'Little Nemo (Nemotron Nano 9B v2) U6', gen:null, family:'nemo'},
-  {id:'nemo-u8', label:'Little Nemo (Nemotron Nano 9B v2) U8', gen:null, family:'nemo'},
-  {id:'glimmo-u4', label:'Glimmo gen-1 U4 child', gen:'64c8f13d024a0856', family:'glimmer'},
-  {id:'glimmo-u6', label:'Glimmo U6 child', gen:'21f35069053f4c74', family:'glimmer'},
-  {id:'glimmo-u8', label:'Glimmo U8 child', gen:'3a283b42b7ea3a85', family:'glimmer'}
+  {id:'glimmer-u8', label:'Muse Glimmer 30B U8', gen:'d425c0ea47f63b1e', family:'glimmer', bits:8},
+  {id:'nemo-u8', label:'Little Nemo (Nemotron Nano 9B v2) U8', gen:null, family:'nemo', bits:8},
+  {id:'glimmo-u8', label:'Glimmo U8 child', gen:'3a283b42b7ea3a85', family:'glimmer', bits:8}
 ];
 var CORES = [
   {code:'GBC', console:'Game Boy / Game Boy Color'},
@@ -507,7 +503,7 @@ function defaultState(){
     pillars: JSON.parse(JSON.stringify(PILLAR_DEFAULTS)),
     proposals:[],
     messages:[{id:1, from:'pet', text:'Hello! I am your tensor pet. Feed me a tensor snack, ask how I feel, or send me into the maze down in the Playground.'}],
-    chatCount:0, leftPack:'glimmer-u4', rightPack:'nemo-u4', seatResult:null
+    chatCount:0, leftPack:'glimmer-u8', rightPack:'glimmer-u8', seatResult:null
   };
 }
 var state = defaultState();
@@ -521,6 +517,9 @@ function loadPersisted(){
       var parsed = JSON.parse(raw);
       if (parsed && typeof parsed === 'object' && parsed.emotions) {
         state = Object.assign(defaultState(), parsed);
+        // A pet saved before the U8 rule may point at a U4 or U6 pack: seat it on U8 instead.
+        if (!packById(state.leftPack)) state.leftPack = 'glimmer-u8';
+        if (!packById(state.rightPack)) state.rightPack = 'glimmer-u8';
         var maxId = 1;
         state.messages.forEach(function(m){ if (m.id > maxId) maxId = m.id; });
         nextMsgId = maxId + 1;
@@ -677,8 +676,11 @@ function renderLiveSeat(){
   }
   line('Left hemisphere', 'Muse Glimmer 30B U' + l.bits + ', generation ' + l.generation + ', ' + l.tensors + ' tensors');
   line('Pack file SHA-256', l.file_sha256, true);
-  line('Right hemisphere', (s.right || {}).interpreter);
-  line('Metacognate', s.metacognate);
+  var rt = s.right || {}, ms = s.metacognate_seat || {};
+  line('Right hemisphere', rt.interpreter + (rt.bits ? ' on Muse Glimmer 30B U' + rt.bits + ', generation ' + rt.generation : ''));
+  if (rt.reply !== undefined) line('Right hemisphere read the same memory', rt.reply + (rt.same_as_left ? ' (identical to the left)' : ' (differs from the left)'));
+  line('Metacognate seat', s.metacognate + (ms.bits ? ', seated on U' + ms.bits + ' pack, generation ' + ms.generation : ''));
+  if (l.file_bytes) line('Pack file size', l.file_bytes + ' bytes on disk (' + l.bytes + ' of them tensor bytes; the rest is header, directory and padding)');
   line('You said', x.said);
   line('Pet replied (off the weights)', x.reply);
   line('Engine', x.engine_seconds + ' s real-world (prefill ' + x.prefill_seconds + ' s, ' + x.prompt_tokens + ' prompt tokens, '
@@ -689,12 +691,19 @@ function renderLiveSeat(){
 }
 function applySeat(seat, announce){
   if (!seat || seat.format !== 'tensor-pet-seat-v1' || !seat.exchange) { alert('That file is not a tensor-pet-seat-v1 seat file.'); return; }
+  var seats = [seat.left, seat.right, seat.metacognate_seat];
+  for (var si = 0; si < seats.length; si++) {
+    if (seats[si] && seats[si].bits !== undefined && seats[si].bits !== 8) {
+      alert('That seat file puts a U' + seats[si].bits + ' pack in a seat. The pet runs on U8 packs only, so the file was not loaded.');
+      return;
+    }
+  }
   liveSeat = seat;
   try { localStorage.setItem(SEAT_KEY, JSON.stringify(seat)); } catch (e) { /* run in memory */ }
   if (announce) {
     var v = verifySeatRecords(seat), head = seat.journal_head.slice(0, 16);
     addMessage('user', seat.exchange.said);
-    state.messages.push({id: nextMsgId++, from: 'pet', text: seat.exchange.reply, live: 'Glimmer U4, left hemisphere, head ' + head});
+    state.messages.push({id: nextMsgId++, from: 'pet', text: seat.exchange.reply, live: 'Glimmer U' + seat.left.bits + ', left hemisphere, head ' + head});
     renderChat();
     journalAppend('seat', 'Live seat loaded: left Muse Glimmer U' + seat.left.bits + ' (gen ' + seat.left.generation
       + '). Reply off the weights: "' + seat.exchange.reply + '". Harness journal head ' + seat.journal_head
@@ -935,7 +944,7 @@ function renderChatStatus(){
   var el = document.getElementById('chatStatus');
   if (!el) return;
   if (liveSeat) {
-    el.textContent = 'STATUS: live seat loaded · mood and emotions shown from the seat · the reply marked off the weights came from Glimmer U4; replies to new messages here are still scripted';
+    el.textContent = 'STATUS: live seat loaded · mood and emotions shown from the seat · the reply marked off the weights came from Glimmer U' + liveSeat.left.bits + '; replies to new messages here are still scripted';
     return;
   }
   var top = topEmotions(1)[0];
@@ -998,7 +1007,7 @@ function feedPet(){
 function packById(id){ return PACKS.filter(function(p){ return p.id === id; })[0]; }
 function genText(p){ return p.gen ? ('gen ' + p.gen) : 'gen not listed'; }
 function fillPackSelect(sel, value){
-  sel.innerHTML = PACKS.map(function(p){
+  sel.innerHTML = PACKS.filter(function(p){ return p.bits === 8; }).map(function(p){
     return '<option value="' + p.id + '">' + p.label + (p.gen ? ' (gen ' + p.gen + ')' : '') + '</option>';
   }).join('');
   sel.value = value;
