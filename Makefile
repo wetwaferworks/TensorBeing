@@ -24,10 +24,6 @@ endif
 ifeq ($(OPENMP),1)
 CFLAGS += -fopenmp
 endif
-# Linux glibc's fortified snprintf makes gcc warn that tools/pet_verify_cache.h may truncate a
-# cached line (it does truncate, safely, by design). Keep that one warning a warning; the same
-# files fail to build in Bolt PCHIE 5b6ca9a on Linux gcc 13 for the same reason.
-CFLAGS += -Wno-error=format-truncation
 # This repository's include/ comes first, so the pet headers are the ones here.
 CPPFLAGS = -Iinclude -Itools -I$(PCHIE)/include -I$(PCHIE)/src/ternary $(EXTRA_CPPFLAGS)
 LDLIBS = -lm -lpthread $(LDLIBS_EXTRA)

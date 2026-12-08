@@ -10,9 +10,11 @@
  *   - the JSON Lines journal replays to the live head, and a one-character change fails;
  *   - a restart is a new sitting whose 0x74 records carry the previous sitting's final
  *     head; a tampered previous journal or sitting file refuses the link; a missing
- *     previous journal links but says it is unchecked.
+ *     previous journal links but says it is unchecked, and seals a LINK_UNVERIFIED record
+ *     saying so before the linked loads.
  * Goldens are SHA-256 over the journal head and the canonical state text; they change
- * only when the record format or the turn sequence changes.
+ * only when the record format or the turn sequence changes. (Dec 7, 2026: updated once
+ * because the directed switch now verifies its pack and seals its outcome, code review C1.)
  * Optional: --write-pack PATH writes the synthetic U8 pack and exits (tool smoke test).
  * Co-implementation: JD and Master Chief. MIT License, (c) 2026 Jaydee Wetwork / Wet Wafer Works. */
 #define _POSIX_C_SOURCE 200809L
@@ -235,6 +237,26 @@ static void golden(const char *name, const char *got, const char *want) {
     check(want[0] && strcmp(got, want) == 0, what);
 }
 
+/* LINK_UNVERIFIED records naming sitting prev and head h, and whether the first one comes
+ * before every 0x74 (linked load) record. */
+static size_t count_unverified_links(const pchie_pet_session *ps, uint64_t prev, const uint8_t h[32], bool *before_loads) {
+    size_t n = 0;
+    bool seen_load = false;
+    *before_loads = false;
+    for (size_t i = 0; i < ps->log.n; ++i) {
+        const pchie_pet_rec *r = &ps->log.v[i];
+        if (r->kind != PCHIE_REC_CUSTOM || r->len < 1) continue;
+        if (r->payload[0] == 0x74) seen_load = true;
+        if (r->payload[0] != PCHIE_META_EV_LINK_UNVERIFIED || r->len < 1 + 8 + 32) continue;
+        uint64_t sit = 0;
+        for (int k = 0; k < 8; ++k) sit = sit << 8 | r->payload[1 + k];
+        if (sit == prev && memcmp(r->payload + 9, h, 32) == 0) {
+            if (n == 0) *before_loads = !seen_load;
+            ++n;
+        }
+    }
+    return n;
+}
 static size_t count_linked_loads(const pchie_pet_session *ps, const uint8_t prev[32]) {
     size_t n = 0;
     for (size_t i = 0; i < ps->log.n; ++i) {
@@ -273,11 +295,11 @@ static bool tamper_journal(const char *path) {
 }
 
 /* Goldens, harvested from the first run of this sequence (Dec 6, 2026). */
-#define G_TURN1_HEAD "444e0f256be0cb5a33584ebe13e0d5b3e33dc75954f1b2a29671a2c0cd80c9fd"
-#define G_TURN1_STATE "0b3b302b3ba8067e276be30d26250484e8ac6fa8a785a01632738a38218e0b71"
-#define G_MEM_END_HEAD "e1698327bce4e55a2b85479e05d19520341d36d95e32f0409f2834767789b1f4"
-#define G_SIT1_HEAD "0506892ef569c600b10fa5b24ca5b4c66bfd63541ec7aa54371104643684504e"
-#define G_SIT2_STATE "11d90ce360495c67a79251869de7808eb66e0515b55077f5af8705cd83099fa5"
+#define G_TURN1_HEAD "c90c0f6a7ad87e43361027811a506340952ab254b881ac9339343c7c03b17a0d"
+#define G_TURN1_STATE "a259d8f86b6730d91ff4da177b64f12bb2929e79c4e3d818aec3e077ef4c24cd"
+#define G_MEM_END_HEAD "ed49512963969b5d2ed6092b75b5113d8c37b811d43a6847f8422d51389bc12d"
+#define G_SIT1_HEAD "665521e4205e481b6aba8dc307e3bc3d02d09e0172d8cd9c9817cf022f49704a"
+#define G_SIT2_STATE "87a2a92ef06c5a0d044c5d1ebcf00bd0e3550aaf45f35e527062c5274428c870"
 
 int main(int argc, char **argv) {
     if (argc == 3 && strcmp(argv[1], "--write-pack") == 0) return write_pack(argv[2], 8) ? 0 : 1;
@@ -384,6 +406,8 @@ int main(int argc, char **argv) {
     check(st->sitting == 2 && st->linked && st->prev_verified && memcmp(st->prev_head, sit1, 32) == 0,
           "sitting 2 is linked to sitting 1's head, and its journal file checked out");
     check(count_linked_loads(&c, sit1) == PCHIE_PILLAR_COUNT, "all five 0x74 records carry sitting 1's head");
+    bool before = false;
+    check(count_unverified_links(&c, 1, sit1, &before) == 0, "a checked link seals no unverified-link record");
     check(st->memory_entries == 2, "the memories came home");
     check(pchie_pet_session_turn(&c, PCHIE_IV_LEFT, "what did I ask you to remember?", NULL, &err), "sitting 2 turn");
     state_sha(st, sx);
@@ -419,6 +443,13 @@ int main(int argc, char **argv) {
     check(open_seated(&e, NULL, &err) && pchie_pet_session_load_self(&e, SELF, NULL, &err), "sitting 3 opens with the old journal missing");
     st = pchie_pet_session_shown(&e);
     check(st->sitting == 3 && st->linked && !st->prev_verified, "sitting 3 links but says the link is unchecked");
+    {
+        /* Code review H2 (Dec 7, 2026): the unchecked link is sealed in the chain, not only shown. */
+        bool before = false;
+        check(count_unverified_links(&e, 2, st->prev_head, &before) == 1 && before,
+              "sitting 3 seals one LINK_UNVERIFIED record (sitting 2, its claimed head) before the linked loads");
+        check(pchie_pet_session_verify(&e), "sitting 3's journal, unverified-link record included, recomputes to its head");
+    }
     check(st->memory_entries == 4, "all four memories came home");
     pchie_pet_session_close(&e);
 
@@ -435,7 +466,9 @@ int main(int argc, char **argv) {
         size_t reused1 = 0;
         for (size_t i = 0; ok && i < g1.log.n; ++i)
             reused1 += g1.log.v[i].kind == PCHIE_REC_CUSTOM && g1.log.v[i].payload[0] == PCHIE_META_EV_VERIFY_REUSED;
-        check(ok && !s1.sha_from_cache && reused1 == 2, "first sitting: verified once, reused by the other two seats (2 VERIFY_REUSED)");
+        /* Five verified seatings: the two hemisphere seats, the metacognate seat and the two
+         * directed switches (which verify before they bind); the first streams, four reuse it. */
+        check(ok && !s1.sha_from_cache && reused1 == 4, "first sitting: verified once, reused by the other four seatings (4 VERIFY_REUSED)");
         pchie_pack_verify_memo memo = *pchie_metacognate_system_verify_memo(&g1.sys);
         pchie_pet_session_close(&g1);
 
@@ -455,7 +488,7 @@ int main(int argc, char **argv) {
         }
         check(ok && s2.sha_from_cache && strcmp(s2.file_hex, s1.file_hex) == 0 && s2.file_bytes == s1.file_bytes,
               "trusted cache: the file hash comes from the cache and equals the first sitting's");
-        check(reused2 == 3 && from_cache == 1, "trusted cache: all three seats reuse the verification; the sealed source says it came from the cache");
+        check(reused2 == 5 && from_cache == 1, "trusted cache: all five seatings reuse the verification; the sealed source says it came from the cache");
         check(pchie_pet_session_verify(&g2), "the cached-seating journal recomputes to its head");
         pchie_pet_session_close(&g2);
     }

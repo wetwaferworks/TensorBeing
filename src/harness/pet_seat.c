@@ -59,6 +59,10 @@ const char *pchie_pet_event_name(const pchie_pet_rec *e) {
     case 16: return "EMOTION_CONTRIB";
     case 17: return "INTERVENTION";
     case 18: return "SEAT_REFUSED";
+    case 19: return "VERIFY_REUSED";
+    case 20: return "READING_SHARED";
+    case 21: return "LOAD_PACK_DONE";
+    case 22: return "LINK_UNVERIFIED";
     case 0x70: return "PILLAR_PROPOSE";
     case 0x71: return "PILLAR_ACCEPT";
     case 0x72: return "PILLAR_AMEND";
@@ -133,6 +137,14 @@ void pchie_pet_describe(const pchie_pet_rec *e, char *out, size_t cap) {
         uint32_t l = 0;
         for (int k = 0; k < 4; ++k) l = l << 8 | p[i++];
         snprintf(out, cap, "side=%s pack=%.*s", side ? "right" : "left", (int)l, (const char *)p + i);
+    } else if (tag == 21 && n >= 7) {
+        const int side = p[i++];
+        const int bound = p[i++];
+        uint32_t l = 0;
+        for (int k = 0; k < 4; ++k) l = l << 8 | p[i++];
+        if (l > n - i) return;
+        snprintf(out, cap, "side=%s outcome=%s pack=%.*s", side ? "right" : "left", bound ? "bound" : "failed", (int)l,
+                 (const char *)p + i);
     } else if (tag == 5 && n >= 2) {
         snprintf(out, cap, "side=%s", p[1] ? "right" : "left");
     } else if (tag == 9 && n >= 1 + 1 + 1 + 8 + 32 + 32) {
@@ -348,7 +360,7 @@ bool pchie_pet_seat_all_ex(pchie_metacognate_system *sys, const char *pack, FILE
     char source[1400];
     if (out->sha_from_cache)
         snprintf(source, sizeof source,
-                 "pack file sha256 %s (%llu bytes) %s, from the verify cache %s (file unchanged: same size and modification time)",
+                 "pack file sha256 %s (%llu bytes) %s, from the verify cache %s (file unchanged: same size, modification time and pack header)",
                  out->file_hex, out->file_bytes, pack, opts->cache_path ? opts->cache_path : "(unnamed)");
     else
         snprintf(source, sizeof source, "pack file sha256 %s (%llu bytes) %s", out->file_hex, out->file_bytes, pack);

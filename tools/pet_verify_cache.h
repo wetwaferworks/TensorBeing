@@ -15,8 +15,11 @@ static void pvc_mkdir(const char *d) { mkdir(d, 0700); }
 #endif
 /* ---- the verify cache: one plain-text file in the self folder ----
  * It remembers a pack that was streamed and verified, plus its file SHA-256, keyed by the
- * path, the size and the modification time. A later sitting reuses it only while all three
- * still match, and the journal records each reuse (VERIFY_REUSED). --reverify ignores it. */
+ * path, the size and the modification time in nanoseconds (mtime_ns). A later sitting reuses
+ * it only while all three still match AND the pack's header still carries the verified
+ * identity (pchie_metacognate_system_trust_verified checks both), and the journal records
+ * each reuse (VERIFY_REUSED). A cache written before Dec 7, 2026 has a whole-second "mtime"
+ * line instead, is not read, and the pack is verified in full once. --reverify ignores it. */
 static bool cache_hex(const char *s, uint8_t *out, size_t n) {
     for (size_t i = 0; i < n; ++i) {
         unsigned v = 0;
@@ -36,28 +39,43 @@ static bool cache_read(const char *file, pchie_pack_verify_memo *m, uint8_t fsha
     when[0] = '\0';
     while (fgets(line, sizeof line, f)) {
         line[strcspn(line, "\r\n")] = '\0';
-        if (!strncmp(line, "path ", 5)) { snprintf(m->path, sizeof m->path, "%s", line + 5); ++got; }
+        if (!strncmp(line, "path ", 5)) {
+            /* A path longer than the memo holds would be cut short and then match a different
+             * file: such a cache is not used at all. */
+            const int pn = snprintf(m->path, sizeof m->path, "%s", line + 5);
+            if (pn < 0 || (size_t)pn >= sizeof m->path) {
+                fclose(f);
+                return false;
+            }
+            ++got;
+        }
         else if (sscanf(line, "file_bytes %llu", &fb) == 1) ++got;
-        else if (sscanf(line, "mtime %llu", &mt) == 1) ++got;
+        else if (sscanf(line, "mtime_ns %llu", &mt) == 1) ++got;
         else if (sscanf(line, "generation %llx", &gen) == 1) ++got;
         else if (sscanf(line, "tensor_bytes %llu", &tb) == 1) ++got;
         else if (sscanf(line, "tensors %u", &tens) == 1) ++got;
         else if (sscanf(line, "bits %d", &bits) == 1) ++got;
         else if (sscanf(line, "identity %64s", dig) == 1) ++got;
         else if (sscanf(line, "file_sha256 %64s", sha) == 1) ++got;
-        else if (!strncmp(line, "verified ", 9)) snprintf(when, wl, "%s", line + 9);
+        else if (!strncmp(line, "verified ", 9)) {
+            /* Display only (never a key): a date longer than the caller's buffer is cut short. */
+            const int wn = snprintf(when, wl, "%s", line + 9);
+            if (wn < 0) when[0] = '\0';
+        }
     }
     fclose(f);
     if (got != 9 || strlen(dig) != 64 || strlen(sha) != 64 || !cache_hex(dig, m->digest, 32) || !cache_hex(sha, fsha, 32)) return false;
     m->file_bytes = fb;
-    m->mtime = mt;
+    m->mtime_ns = mt;
     m->generation = gen;
     m->total_bytes = tb;
     m->tensors = tens;
     m->bits = bits;
     m->valid = true;
     m->how = 2;
-    snprintf(m->where, sizeof m->where, "the verify cache %s, written %s", file, when[0] ? when : "(no date)");
+    /* Sealed in the journal (VERIFY_REUSED), so no date: the time the cache was written is
+     * shown to the person (when) but is not part of the record (code review M2). */
+    snprintf(m->where, sizeof m->where, "the verify cache %s", file);
     return true;
 }
 static bool cache_write(const char *file, const pchie_pack_verify_memo *m, const char *fhex) {
@@ -79,8 +97,8 @@ static bool cache_write(const char *file, const pchie_pack_verify_memo *m, const
     }
     if (!f) return false;
     fprintf(f, "Tensor Pets verify cache: this pack was streamed and verified end to end, and its file hashed.\n");
-    fprintf(f, "path %s\nfile_bytes %llu\nmtime %llu\ngeneration %016llx\ntensor_bytes %llu\ntensors %u\nbits %d\nidentity %s\nfile_sha256 %s\nverified %s\n",
-            m->path, (unsigned long long)m->file_bytes, (unsigned long long)m->mtime, (unsigned long long)m->generation,
+    fprintf(f, "path %s\nfile_bytes %llu\nmtime_ns %llu\ngeneration %016llx\ntensor_bytes %llu\ntensors %u\nbits %d\nidentity %s\nfile_sha256 %s\nverified %s\n",
+            m->path, (unsigned long long)m->file_bytes, (unsigned long long)m->mtime_ns, (unsigned long long)m->generation,
             (unsigned long long)m->total_bytes, m->tensors, m->bits, dh, fhex, when);
     return fclose(f) == 0;
 }
