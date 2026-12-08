@@ -1,0 +1,22 @@
+# Build output
+build/
+build-win/
+*.o
+*.a
+*.d
+*.exe
+
+# Run data stays private: pet sittings, journals, pillar state, model packs and logs
+pet-session-*
+*.jsonl
+*.pchie
+*.nq2
+*.nq2book
+*.nq2manifest
+*.gguf
+*.safetensors
+*.log
+*.err.txt
+*.out.txt
+seat*.json
+.env
