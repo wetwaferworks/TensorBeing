@@ -4,6 +4,14 @@ Status: proposal only. Nothing in this repository or in PCHIE computes the 34
 emotion values from model output yet. JD and Elfie decide whether to build this,
 change it, or pick something else. Written by Cortana, December 6, 2026.
 
+Revised December 9, 2026: Gizmo's engineering review approved the probe for
+controlled experimentation with modifications. The single relative scale of the
+original section 3.4 always reads 255 for the strongest category, even on almost
+no evidence; section 3 now keeps three measurements separate and adds an
+undetermined state (3.6), and the derivation itself is implemented and tested
+(5.4). The pipeline around it (5.1, 5.2) is still unbuilt, and the decisions in
+section 7 still belong to JD and Elfie.
+
 ## 1. What is fixed already
 
 1.1 The EMOTION pillar holds 34 categories (Cowen et al.'s category set, as used by
@@ -52,16 +60,37 @@ gives the model's next-token distribution. No tokens are generated.
 lower-case category word (for example " joy", " calm"). Read its log-probability
 lp(c) from the distribution.
 
-3.4 Map to a byte with a stated scale, relative to the strongest category:
+3.4 Map to THREE measurements, kept separate (revised per Gizmo's review; the
+original text of this section mapped to the relative scale alone):
 
-    v(c) = round(255 * exp(lp(c) - max over all c of lp(c)))
+  - Relative affinity: v(c) = round(255 * exp(lp(c) - max over all c of lp(c))).
+    The strongest category is 255; a category 1/e as likely is 94, one 1/100 as
+    likely is 3. This says how the categories stand AGAINST EACH OTHER, and
+    nothing else: one of them is 255 by construction, however little probability
+    any of them carries.
+  - Absolute probability: p(c) = exp(lp(c)), also kept as the byte
+    round(255 * p(c)). What the model actually assigned to the candidate.
+  - Probe coverage: the sum of p over the DISTINCT candidate token ids. How
+    much of the whole distribution the 34 candidates speak for at all; a token
+    shared by colliding categories (4.1) is counted once.
 
-The strongest category is 255. A category 1/e as likely is 94, one 1/100 as likely
-is 3. The formula is two lines and can be recomputed from the logged lp values.
+The formula is two lines and all three measurements can be recomputed from the
+logged lp values and the token table.
 
-3.5 The vector goes up as the left hemisphere's contribution (event 16) and lands
-as 34 proposals. Whether and when the model accepts them stays the pillar's own
-rule; this method does not decide anything.
+3.5 When the probe is determined (3.6), the relative-affinity vector goes up as
+the left hemisphere's contribution (event 16) and lands as 34 proposals, with
+the absolute probabilities and the coverage sealed beside it (2.5), so the
+journal shows both what was derived and what it was derived from. Whether and
+when the model accepts the proposals stays the pillar's own rule; this method
+does not decide anything.
+
+3.6 Undetermined. When the coverage is under 0.05 (the candidates together
+carry less than a twentieth of the distribution) or the strongest candidate's
+absolute probability is under 0.01, the probe is UNDETERMINED: it derives no
+contribution, the relative-affinity vector is all zero, and the adapter leaves
+has_emotion unset. The absolute probabilities and the coverage are still logged.
+A probe that cannot say "the evidence is too thin" will eventually say
+something false at full volume; this state is what keeps that from happening.
 
 ## 4. Known limits, stated plainly
 
@@ -94,6 +123,16 @@ raw values.
 5.3 The app already shows whatever the seat's EMOTION pillar holds, so no app
 change is needed beyond a line naming the method and its limits.
 
+5.4 Built (December 9, 2026): the derivation of section 3, as a pure function
+with no engine in it. `pchie_pet_emotion_probe` (include/pchie_c/pet_emotion_probe.h,
+src/harness/pet_emotion_probe.c) takes the 34 log-probabilities and the 34 token
+ids and returns the coverage, the absolute probabilities and bytes, the relative
+affinities, the strongest category and the determined flag. It is unit-tested
+(tests/test_pet_emotion_probe.c), including the thin-evidence cases: a read where
+every category sits near zero comes back undetermined, not 255. What remains
+unbuilt is 5.1 (the engine mode that produces the log-probabilities) and the
+adapter call in 5.2.
+
 ## 6. Alternatives considered
 
 6.1 Score the reply's words with an emotion word list. Cheap, but it measures
@@ -111,5 +150,8 @@ exchange (around half an hour on this CPU) and easy to drift. Rejected for cost.
 
 7.1 Build the probe method in section 3, change it, or choose another.
 7.2 Approve the probe text and the 34-word table (section 4.1).
-7.3 Approve the scale in 3.4, or name another.
+7.3 Approve the scale in 3.4, or name another. (Gizmo's review asked for the
+relative scale to be kept as one of three measurements rather than the only
+one, with an undetermined state; section 3 follows that, pending JD and Elfie's
+word.)
 7.4 Decide whether values integrate over time (4.4), and how.
