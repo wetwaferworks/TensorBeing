@@ -327,12 +327,19 @@ static bool append_fragment(const char *path, const char *text) {
     return fclose(f) == 0 && ok;
 }
 
-/* Goldens, harvested from the first run of this sequence (Dec 6, 2026). */
+/* Goldens, harvested from the first run of this sequence (Dec 6, 2026).
+ * Updated Dec 11, 2026 (B13, propagated from bolt by Crew BN): a refresh
+ * now stages the pillar files as part of the commit it makes, so a folder
+ * sitting's journal seals the five PILLAR_SAVE records of that staging
+ * (before, only a turn saved the pillars, and a refresh committed a state
+ * its pillar files did not hold). The two folder goldens moved; the
+ * in-memory goldens above did not. The values they replace are 665521e4...
+ * (sitting 1 head) and 87a2a92e... (sitting 2 state). */
 #define G_TURN1_HEAD "c90c0f6a7ad87e43361027811a506340952ab254b881ac9339343c7c03b17a0d"
 #define G_TURN1_STATE "a259d8f86b6730d91ff4da177b64f12bb2929e79c4e3d818aec3e077ef4c24cd"
 #define G_MEM_END_HEAD "ed49512963969b5d2ed6092b75b5113d8c37b811d43a6847f8422d51389bc12d"
-#define G_SIT1_HEAD "665521e4205e481b6aba8dc307e3bc3d02d09e0172d8cd9c9817cf022f49704a"
-#define G_SIT2_STATE "87a2a92ef06c5a0d044c5d1ebcf00bd0e3550aaf45f35e527062c5274428c870"
+#define G_SIT1_HEAD "fe960f75b3911ac13aae99e16e4a8026351cc0ac5c2996571412a6d664385a1d"
+#define G_SIT2_STATE "434582032aaeeaba55070c51460f1d7b9cd6aaec78c656093c0e099a549385e2"
 
 int main(int argc, char **argv) {
     if (argc == 3 && strcmp(argv[1], "--write-pack") == 0) return write_pack(argv[2], 8) ? 0 : 1;
