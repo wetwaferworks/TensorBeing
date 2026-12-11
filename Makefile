@@ -5,7 +5,7 @@
 # from this repository instead, so each pet symbol is defined exactly once.
 #
 #   make            # Linux or WSL: build/pchie_pet, build/pchie_playground, the pet tests
-#   make test       # build, then run the three pet tests
+#   make test       # build, then run the pet tests
 #   make OPENMP=0   # without OpenMP (same output bit for bit, only slower)
 #   make windows    # MSYS2 mingw-w64: build-win/*.exe (OpenMP off, static)
 #   make clean
@@ -34,11 +34,11 @@ HARNESS_SRC = $(filter-out $(PCHIE)/src/harness/pet_%.c,$(foreach d,$(HARNESS_DI
 HARNESS_OBJ = $(patsubst $(PCHIE)/%.c,$(BUILD)/pchie/%.o,$(HARNESS_SRC))
 
 # The pet layer, from this repository.
-PET_SRC = src/harness/pet_seat.c src/harness/pet_session.c src/harness/pet_engine_setup.c
+PET_SRC = src/harness/pet_seat.c src/harness/pet_session.c src/harness/pet_engine_setup.c src/harness/pet_emotion_probe.c
 PET_OBJ = $(patsubst %.c,$(BUILD)/pet/%.o,$(PET_SRC))
 
 TOOLS = pchie_pet pchie_playground
-PET_TESTS = test_pet_session test_pet_engine_setup test_pet_verify_cache
+PET_TESTS = test_pet_session test_pet_engine_setup test_pet_verify_cache test_pet_modes test_pet_emotion_probe
 LIBS = $(BUILD)/libtensorpets.a $(BUILD)/libpchie_harness.a
 
 .PHONY: all test clean windows
